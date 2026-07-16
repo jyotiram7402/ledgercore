@@ -1,0 +1,103 @@
+# ============================================================================
+# LedgerCore — full local stack for REVIEWERS.
+#
+#   docker compose up --build
+#
+# Brings up PostgreSQL (two databases), a single-node Kafka (KRaft), and all
+# four services built from their Dockerfiles. Then:
+#   - Gateway:          http://localhost:8080
+#   - Get a token:      POST http://localhost:8080/api/v1/auth/token {"username":"alice"}
+#   - Swagger (wallet): http://localhost:8081/swagger-ui.html
+#
+# OPTIONAL / NOT REQUIRED for the hosted deployment. The author never runs this;
+# the cloud build on Render is the definition of "done". See docs/DEPLOYMENT.md.
+# ============================================================================
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ledgercore
+      POSTGRES_PASSWORD: ledgercore
+      POSTGRES_DB: ledgercore
+    volumes:
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledgercore"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: bitnami/kafka:3.7
+    environment:
+      KAFKA_CFG_NODE_ID: "0"
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    ports:
+      - "9092:9092"
+
+  wallet-service:
+    build:
+      context: .
+      dockerfile: wallet-service/Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledgercore
+      SPRING_DATASOURCE_USERNAME: ledgercore
+      SPRING_DATASOURCE_PASSWORD: ledgercore
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      JWT_SECRET: dev-only-secret-change-me-please-32b-minimum!!
+      PORT: "8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8081:8081"
+
+  ledger-service:
+    build:
+      context: .
+      dockerfile: ledger-service/Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledgercore_ledger
+      SPRING_DATASOURCE_USERNAME: ledgercore
+      SPRING_DATASOURCE_PASSWORD: ledgercore
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      JWT_SECRET: dev-only-secret-change-me-please-32b-minimum!!
+      PORT: "8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8082:8082"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    environment:
+      WALLET_SERVICE_URI: http://wallet-service:8081
+      LEDGER_SERVICE_URI: http://ledger-service:8082
+      JWT_SECRET: dev-only-secret-change-me-please-32b-minimum!!
+      PORT: "8080"
+    depends_on:
+      wallet-service:
+        condition: service_started
+      ledger-service:
+        condition: service_started
+    ports:
+      - "8080:8080"

@@ -1,0 +1,88 @@
+# ============================================================================
+# Render Blueprint (Infrastructure-as-Code).
+#
+# Render clones the repo and builds each service in the cloud from its
+# Dockerfile — nothing is compiled locally. Databases (Neon) and Kafka (Upstash/
+# Redpanda) are external and wired in via environment variables.
+#
+# Secrets are marked `sync: false` — set them once in the Render dashboard when
+# the blueprint first syncs. See docs/DEPLOYMENT.md for click-by-click steps.
+#
+# Free-tier note: free web services sleep after inactivity and cold-start on the
+# next request. Deploying all three is fine for a demo; if you hit instance
+# limits, deploy api-gateway + wallet-service + ledger-service (this file) and
+# note it in the README.
+# ============================================================================
+
+envVarGroups:
+  - name: ledgercore-shared
+    envVars:
+      - key: JWT_SECRET            # same value across all services (>= 32 chars)
+        sync: false
+      - key: JWT_ISSUER
+        value: ledgercore
+      - key: KAFKA_BOOTSTRAP_SERVERS
+        sync: false
+      - key: KAFKA_SECURITY_PROTOCOL
+        value: SASL_SSL
+      - key: KAFKA_SASL_MECHANISM
+        value: SCRAM-SHA-256
+      - key: KAFKA_SASL_JAAS_CONFIG  # ScramLoginModule ... username=.. password=..;
+        sync: false
+
+services:
+  - type: web
+    name: wallet-service
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./wallet-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      - fromGroup: ledgercore-shared
+      - key: SPRING_DATASOURCE_URL       # Neon JDBC URL for database "ledgercore"
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+
+  - type: web
+    name: ledger-service
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./ledger-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      - fromGroup: ledgercore-shared
+      - key: SPRING_DATASOURCE_URL       # Neon JDBC URL for database "ledgercore_ledger"
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+
+  - type: web
+    name: api-gateway
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./api-gateway/Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      - fromGroup: ledgercore-shared
+      - key: WALLET_SERVICE_URI          # e.g. https://wallet-service-xxxx.onrender.com
+        sync: false
+      - key: LEDGER_SERVICE_URI          # e.g. https://ledger-service-xxxx.onrender.com
+        sync: false

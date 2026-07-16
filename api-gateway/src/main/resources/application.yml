@@ -1,0 +1,102 @@
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    # Avoid a hard startup failure if the Boot/Cloud version check is over-strict.
+    compatibility-verifier:
+      enabled: false
+    gateway:
+      httpclient:
+        # Timeouts everywhere: fail fast rather than hanging the caller.
+        connect-timeout: 2000            # ms
+        response-timeout: 5s
+      routes:
+        - id: wallet-service
+          uri: ${WALLET_SERVICE_URI:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/auth/**,/api/v1/wallets/**,/api/v1/transfers/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: walletCb
+                fallbackUri: forward:/fallback
+            # Retry idempotent GETs only (never auto-retry money-moving POSTs).
+            - name: Retry
+              args:
+                retries: 2
+                methods: GET
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE,GATEWAY_TIMEOUT
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: false
+        - id: ledger-service
+          uri: ${LEDGER_SERVICE_URI:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/ledger/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: ledgerCb
+                fallbackUri: forward:/fallback
+            - name: Retry
+              args:
+                retries: 2
+                methods: GET
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE,GATEWAY_TIMEOUT
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: false
+
+# Resilience4j powers the CircuitBreaker filter (per-route instance names).
+resilience4j:
+  circuitbreaker:
+    instances:
+      walletCb:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+      ledgerCb:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+  timelimiter:
+    instances:
+      walletCb:
+        timeout-duration: 5s
+      ledgerCb:
+        timeout-duration: 5s
+
+ledgercore:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-please-32b-minimum!!}
+    issuer: ${JWT_ISSUER:ledgercore}
+    expiry-seconds: ${JWT_EXPIRY_SECONDS:3600}
+  ratelimit:
+    capacity: ${RATE_LIMIT_CAPACITY:20}
+    refill-per-second: ${RATE_LIMIT_REFILL_PER_SECOND:10}
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO
+    com.ledgercore: INFO

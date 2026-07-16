@@ -1,0 +1,83 @@
+spring:
+  application:
+    name: ledger-service
+
+  datasource:
+    # ledger-service owns its OWN database (database-per-service). Point this at a
+    # separate Neon database from wallet-service, e.g. .../ledgercore_ledger.
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ledgercore_ledger}
+    username: ${SPRING_DATASOURCE_USERNAME:ledgercore}
+    password: ${SPRING_DATASOURCE_PASSWORD:ledgercore}
+    hikari:
+      pool-name: ledger-pool
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      connection-timeout: 30000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+    show-sql: false
+
+  flyway:
+    enabled: true
+    table: flyway_schema_history_ledger
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP:ledger-service}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+    producer:
+      # Used only by the dead-letter publisher.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+    listener:
+      # Do not start consuming until explicitly enabled (kept true in prod; the
+      # integration tests set this to false and call the projection directly).
+      auto-startup: ${KAFKA_LISTENER_AUTO_STARTUP:true}
+    properties:
+      security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+      sasl.mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
+      sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
+
+ledgercore:
+  # JWT verification (must match the issuer's secret/issuer). Default is dev-only.
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-please-32b-minimum!!}
+    issuer: ${JWT_ISSUER:ledgercore}
+    expiry-seconds: ${JWT_EXPIRY_SECONDS:3600}
+
+server:
+  port: ${PORT:8082}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    root: INFO
+    com.ledgercore: INFO

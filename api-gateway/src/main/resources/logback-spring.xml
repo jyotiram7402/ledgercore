@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Structured (JSON) logging for the gateway. -->
+<configuration>
+    <springProperty scope="context" name="appName" source="spring.application.name" defaultValue="api-gateway"/>
+
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>{"timestamp":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%level","service":"${appName}","traceId":"%X{traceId:-}","logger":"%logger{36}","thread":"%thread","message":"%replace(%message){'"','\\"'}"}%n%wEx</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+    </root>
+</configuration>

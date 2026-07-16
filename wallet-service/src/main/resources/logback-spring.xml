@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Structured (JSON) logging. Each log event is emitted as a single-line JSON
+  object including the correlation id (MDC "traceId"), so logs are greppable and
+  aggregator-friendly (e.g. Loki/ELK). Stack traces are printed after the JSON
+  line via %wEx. (For bullet-proof JSON incl. nested stack traces, swap in
+  net.logstash.logback:logstash-logback-encoder — kept out here to avoid any
+  extra dependency in the zero-local-build setup.)
+-->
+<configuration>
+    <springProperty scope="context" name="appName" source="spring.application.name" defaultValue="wallet-service"/>
+
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>{"timestamp":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%level","service":"${appName}","traceId":"%X{traceId:-}","logger":"%logger{36}","thread":"%thread","message":"%replace(%message){'"','\\"'}"}%n%wEx</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+    </root>
+</configuration>

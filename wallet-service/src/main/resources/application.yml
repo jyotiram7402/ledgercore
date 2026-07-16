@@ -1,0 +1,88 @@
+spring:
+  application:
+    name: wallet-service
+
+  datasource:
+    # Provided via environment variables in every environment (Neon / Render / docker-compose).
+    # Example Neon URL:
+    #   jdbc:postgresql://ep-xxx.eu-central-1.aws.neon.tech/ledgercore?sslmode=require
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ledgercore}
+    username: ${SPRING_DATASOURCE_USERNAME:ledgercore}
+    password: ${SPRING_DATASOURCE_PASSWORD:ledgercore}
+    hikari:
+      pool-name: wallet-pool
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      connection-timeout: 30000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Never let Hibernate manage the schema; Flyway is the single source of truth.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+    show-sql: false
+
+  flyway:
+    enabled: true
+    # Distinct history table so multiple services can safely share one Neon database.
+    table: flyway_schema_history_wallet
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        # Exactly-once producer semantics for retries within a broker session.
+        enable.idempotence: true
+    # SASL/SSL for managed Kafka (Upstash/Redpanda). Defaults are PLAINTEXT for
+    # local docker-compose; override via env in the cloud. Under PLAINTEXT the
+    # sasl.* values are ignored by the client.
+    properties:
+      security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+      sasl.mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
+      sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
+
+ledgercore:
+  # Transactional outbox relay tuning.
+  outbox:
+    relay-enabled: ${OUTBOX_RELAY_ENABLED:true}
+    poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:1000}
+  # JWT (HS256). The default is a dev-only secret; ALWAYS override JWT_SECRET in
+  # any shared/hosted environment. Must be >= 32 characters.
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-please-32b-minimum!!}
+    issuer: ${JWT_ISSUER:ledgercore}
+    expiry-seconds: ${JWT_EXPIRY_SECONDS:3600}
+
+server:
+  port: ${PORT:8081}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    root: INFO
+    com.ledgercore: INFO
