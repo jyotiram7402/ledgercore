@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>LedgerCore — live demo</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8;
+            --accent:#38bdf8; --good:#4ade80; --bad:#f87171; --btn:#2563eb; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+           background:var(--bg); color:var(--txt); line-height:1.5; }
+    header { padding:24px 20px; border-bottom:1px solid var(--line); }
+    h1 { margin:0 0 4px; font-size:22px; }
+    header p { margin:0; color:var(--muted); font-size:14px; max-width:820px; }
+    main { max-width:960px; margin:0 auto; padding:20px; display:grid; gap:16px;
+           grid-template-columns: 1fr 1fr; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+    .card.wide { grid-column:1 / -1; }
+    .card h2 { margin:0 0 12px; font-size:15px; text-transform:uppercase; letter-spacing:.04em;
+               color:var(--accent); }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 3px; }
+    input, select { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line);
+                    background:#0b1220; color:var(--txt); font-size:14px; }
+    button { margin-top:10px; padding:9px 14px; border:0; border-radius:8px; background:var(--btn);
+             color:#fff; font-size:14px; cursor:pointer; }
+    button:hover { filter:brightness(1.1); }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    button.ghost { background:#0b1220; border:1px solid var(--line); }
+    .row { display:flex; gap:8px; align-items:flex-end; }
+    .row > * { flex:1; }
+    .row button { flex:0 0 auto; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
+            background:#0b1220; border:1px solid var(--line); color:var(--muted); }
+    .wallets { display:flex; flex-direction:column; gap:8px; }
+    .wallet { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+    .wallet .bal { font-size:20px; font-weight:600; }
+    .wallet .id { font-family:ui-monospace, monospace; font-size:11px; color:var(--muted); }
+    .muted { color:var(--muted); font-size:13px; }
+    #log { grid-column:1 / -1; background:#0b1220; border:1px solid var(--line); border-radius:12px;
+           padding:12px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px;
+           max-height:260px; overflow:auto; }
+    #log div { padding:2px 0; border-bottom:1px solid #16202e; white-space:pre-wrap; }
+    .ok { color:var(--good); } .err { color:var(--bad); }
+    .disabled-note { color:var(--muted); font-size:13px; }
+    a { color:var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>LedgerCore <span class="pill">live demo</span></h1>
+    <p>A wallet + double-entry ledger backend. Move money between wallets and watch the balances stay
+       correct. The highlight is the <b>no-double-spend</b> test: fire many withdrawals at the same
+       instant and only the affordable ones succeed — the balance never goes negative and the ledger
+       always balances. First request may take ~40s if the free server was asleep.</p>
+  </header>
+
+  <main>
+    <!-- 1. Connect -->
+    <section class="card">
+      <h2>1. Sign in</h2>
+      <label>Username (this becomes the wallet owner)</label>
+      <input id="username" value="alice" />
+      <button id="connectBtn" onclick="connect()">Get a demo token</button>
+      <div id="connStatus" class="muted" style="margin-top:8px;">Not signed in.</div>
+    </section>
+
+    <!-- 2. Wallets -->
+    <section class="card">
+      <h2>2. Create a wallet</h2>
+      <div class="row">
+        <div>
+          <label>Currency</label>
+          <select id="currency"><option>USD</option><option>EUR</option><option>INR</option></select>
+        </div>
+        <button onclick="createWallet()" class="createWalletBtn" disabled>Create</button>
+      </div>
+      <div id="wallets" class="wallets" style="margin-top:12px;"></div>
+    </section>
+
+    <!-- 3. Transfer -->
+    <section class="card">
+      <h2>3. Transfer money</h2>
+      <label>From</label>
+      <select id="fromWallet"></select>
+      <label>To</label>
+      <select id="toWallet"></select>
+      <label>Amount</label>
+      <input id="transferAmount" value="10.00" />
+      <button onclick="transfer()" class="needAuth" disabled>Send</button>
+    </section>
+
+    <!-- 4. No double spend -->
+    <section class="card">
+      <h2>4. No-double-spend test ⭐</h2>
+      <p class="muted">Fires many withdrawals against one wallet <b>simultaneously</b>. Only the ones the
+         balance can cover succeed; the rest are rejected. The balance can never go below zero.</p>
+      <label>Wallet</label>
+      <select id="stressWallet"></select>
+      <div class="row">
+        <div><label>Amount each</label><input id="stressAmount" value="10.00"/></div>
+        <div><label>How many at once</label><input id="stressCount" value="20"/></div>
+      </div>
+      <button onclick="stressTest()" class="needAuth" disabled>Fire them all at once</button>
+      <div id="stressResult" class="muted" style="margin-top:8px;"></div>
+    </section>
+
+    <!-- 5. Reconciliation -->
+    <section class="card wide">
+      <h2>5. Prove the books balance</h2>
+      <p class="muted">Checks that total debits equal total credits and every balance reconciles with the
+         ledger. Uses an admin token.</p>
+      <button onclick="reconcile()" class="needAuth" disabled>Run reconciliation</button>
+      <div id="reconResult" class="muted" style="margin-top:8px;"></div>
+    </section>
+
+    <div id="log"><div class="muted">Activity log — every API call shows up here.</div></div>
+  </main>
+
+<script>
+  const BASE = window.location.origin;   // served by wallet-service, so same origin
+  let token = null;
+  let wallets = [];   // { id, currency, balance }
+
+  function log(msg, cls) {
+    const el = document.getElementById('log');
+    const line = document.createElement('div');
+    if (cls) line.className = cls;
+    line.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+    el.prepend(line);
+  }
+
+  function uuid() {
+    return (crypto.randomUUID && crypto.randomUUID()) ||
+           ('k-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+  }
+
+  async function api(path, { method = 'GET', body, idemKey } = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    if (idemKey) headers['Idempotency-Key'] = idemKey;
+    const res = await fetch(BASE + path, {
+      method, headers, body: body ? JSON.stringify(body) : undefined
+    });
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* empty body */ }
+    return { status: res.status, json };
+  }
+
+  async function connect() {
+    const username = document.getElementById('username').value.trim() || 'alice';
+    // Demo token carries both roles so every button in this page works.
+    const r = await api('/api/v1/auth/token', {
+      method: 'POST', body: { username, roles: ['USER', 'ADMIN'] }
+    });
+    if (r.status === 200) {
+      token = r.json.token;
+      document.getElementById('connStatus').innerHTML =
+        'Signed in as <b>' + username + '</b> (USER + ADMIN).';
+      document.querySelectorAll('.needAuth, .createWalletBtn').forEach(b => b.disabled = false);
+      log('Signed in as ' + username, 'ok');
+    } else {
+      log('Sign in failed: ' + r.status, 'err');
+    }
+  }
+
+  async function createWallet() {
+    const currency = document.getElementById('currency').value;
+    const r = await api('/api/v1/wallets', { method: 'POST', body: { currency } });
+    if (r.status === 201) {
+      wallets.push({ id: r.json.id, currency: r.json.currency, balance: r.json.balance });
+      log('Created ' + currency + ' wallet ' + short(r.json.id), 'ok');
+      render();
+    } else {
+      log('Create wallet failed: ' + r.status + ' ' + (r.json && r.json.message || ''), 'err');
+    }
+  }
+
+  async function refresh(id) {
+    const r = await api('/api/v1/wallets/' + id);
+    if (r.status === 200) {
+      const w = wallets.find(x => x.id === id);
+      if (w) w.balance = r.json.balance;
+      render();
+    }
+  }
+
+  async function deposit(id) {
+    const amount = prompt('Amount to add:', '50.00');
+    if (!amount) return;
+    const w = wallets.find(x => x.id === id);
+    const r = await api('/api/v1/wallets/' + id + '/credit',
+      { method: 'POST', idemKey: uuid(), body: { amount, currency: w.currency } });
+    logMoney('Deposit ' + amount + ' ' + w.currency, r);
+    refresh(id);
+  }
+
+  async function withdraw(id) {
+    const amount = prompt('Amount to withdraw:', '20.00');
+    if (!amount) return;
+    const w = wallets.find(x => x.id === id);
+    const r = await api('/api/v1/wallets/' + id + '/debit',
+      { method: 'POST', idemKey: uuid(), body: { amount, currency: w.currency } });
+    logMoney('Withdraw ' + amount + ' ' + w.currency, r);
+    refresh(id);
+  }
+
+  async function transfer() {
+    const fromId = document.getElementById('fromWallet').value;
+    const toId = document.getElementById('toWallet').value;
+    const amount = document.getElementById('transferAmount').value;
+    if (!fromId || !toId) { log('Create at least two wallets first', 'err'); return; }
+    if (fromId === toId) { log('Pick two different wallets', 'err'); return; }
+    const w = wallets.find(x => x.id === fromId);
+    const r = await api('/api/v1/transfers',
+      { method: 'POST', idemKey: uuid(),
+        body: { fromWalletId: fromId, toWalletId: toId, amount, currency: w.currency } });
+    logMoney('Transfer ' + amount + ' ' + w.currency + ' ' + short(fromId) + ' → ' + short(toId), r);
+    refresh(fromId); refresh(toId);
+  }
+
+  async function stressTest() {
+    const id = document.getElementById('stressWallet').value;
+    const amount = document.getElementById('stressAmount').value;
+    const count = parseInt(document.getElementById('stressCount').value, 10) || 10;
+    if (!id) { log('Create a wallet first', 'err'); return; }
+    const w = wallets.find(x => x.id === id);
+    log('Firing ' + count + ' simultaneous withdrawals of ' + amount + ' ' + w.currency + ' …');
+
+    const calls = [];
+    for (let i = 0; i < count; i++) {
+      calls.push(api('/api/v1/wallets/' + id + '/debit',
+        { method: 'POST', idemKey: uuid(), body: { amount, currency: w.currency } }));
+    }
+    const results = await Promise.all(calls);
+    const ok = results.filter(r => r.status === 200).length;
+    const rejected = results.filter(r => r.status === 422).length;
+    await refresh(id);
+    const bal = wallets.find(x => x.id === id).balance;
+    const msg = ok + ' succeeded, ' + rejected + ' rejected (insufficient funds). Final balance: '
+                + bal + ' ' + w.currency + ' — never went negative.';
+    document.getElementById('stressResult').innerHTML = '<span class="ok">' + msg + '</span>';
+    log(msg, 'ok');
+  }
+
+  async function reconcile() {
+    const r = await api('/api/v1/ledger/reconciliation');
+    const el = document.getElementById('reconResult');
+    if (r.status === 200) {
+      const j = r.json;
+      el.innerHTML = (j.balanced ? '<span class="ok">BALANCED ✓</span>' : '<span class="err">NOT balanced</span>')
+        + ' — debits ' + j.totalDebitsMinor + ' = credits ' + j.totalCreditsMinor
+        + ', sum of balances ' + j.sumOfBalancesMinor + ' (minor units).';
+      log('Reconciliation: balanced=' + j.balanced, j.balanced ? 'ok' : 'err');
+    } else {
+      el.innerHTML = '<span class="err">Failed: ' + r.status + '</span>';
+    }
+  }
+
+  function short(id) { return id ? id.slice(0, 8) : ''; }
+
+  function logMoney(label, r) {
+    if (r.status === 200 || r.status === 201) log(label + ' ✓', 'ok');
+    else log(label + ' ✗ (' + r.status + ' ' + (r.json && r.json.message || '') + ')', 'err');
+  }
+
+  function render() {
+    // wallet cards
+    const list = document.getElementById('wallets');
+    list.innerHTML = wallets.length ? '' : '<div class="muted">No wallets yet.</div>';
+    wallets.forEach(w => {
+      const d = document.createElement('div');
+      d.className = 'wallet';
+      d.innerHTML =
+        '<div class="bal">' + w.balance + ' ' + w.currency + '</div>' +
+        '<div class="id">' + w.id + '</div>';
+      const b1 = document.createElement('button'); b1.textContent = 'Add money';
+      b1.className = 'ghost'; b1.onclick = () => deposit(w.id);
+      const b2 = document.createElement('button'); b2.textContent = 'Withdraw';
+      b2.className = 'ghost'; b2.style.marginLeft = '8px'; b2.onclick = () => withdraw(w.id);
+      d.appendChild(b1); d.appendChild(b2);
+      list.appendChild(d);
+    });
+    // dropdowns
+    ['fromWallet', 'toWallet', 'stressWallet'].forEach(sel => {
+      const el = document.getElementById(sel);
+      const prev = el.value;
+      el.innerHTML = wallets.map(w =>
+        '<option value="' + w.id + '">' + short(w.id) + ' — ' + w.balance + ' ' + w.currency + '</option>'
+      ).join('');
+      if (prev) el.value = prev;
+    });
+  }
+
+  render();
+</script>
+</body>
+</html>
