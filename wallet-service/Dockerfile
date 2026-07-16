@@ -15,10 +15,14 @@
 FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
-# Copy the POMs first to leverage Docker layer caching for dependencies.
+# Copy ALL module POMs first (Maven must be able to read every module the parent
+# declares, even though we only build wallet-service + common below). This also
+# leverages Docker layer caching for dependencies.
 COPY pom.xml ./
 COPY common/pom.xml common/pom.xml
 COPY wallet-service/pom.xml wallet-service/pom.xml
+COPY ledger-service/pom.xml ledger-service/pom.xml
+COPY api-gateway/pom.xml api-gateway/pom.xml
 
 # Warm the dependency cache (best-effort; ignore failure on first cold build).
 RUN mvn -q -B -pl wallet-service -am dependency:go-offline || true

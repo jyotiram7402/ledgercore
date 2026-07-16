@@ -9,8 +9,11 @@
 FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
+# All module POMs so Maven can read the full project (we build api-gateway + common).
 COPY pom.xml ./
 COPY common/pom.xml common/pom.xml
+COPY wallet-service/pom.xml wallet-service/pom.xml
+COPY ledger-service/pom.xml ledger-service/pom.xml
 COPY api-gateway/pom.xml api-gateway/pom.xml
 
 RUN mvn -q -B -pl api-gateway -am dependency:go-offline || true
